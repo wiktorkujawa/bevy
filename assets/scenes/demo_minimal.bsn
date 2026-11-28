@@ -1,11 +1,18 @@
-// Minimal experimental .bsn (first-party loader subset)
+// Experimental minimal .bsn subset (NOT full bsn! grammar).
+// Supported lines: #Name, Shape Cuboid|Sphere|Cone, Color::srgb(...), Transform::from_xyz(...), --
 bsn_list! {
     #LeftCube
+    Shape Cuboid
+    Color::srgb(0.85, 0.25, 0.25)
     Transform::from_xyz(-1.5, 0.5, 0.0)
     --
-    #RightCube
+    #Ball
+    Shape Sphere
+    Color::srgb(0.25, 0.55, 0.95)
     Transform::from_xyz(1.5, 0.5, 0.0)
     --
-    #CenterCube
+    #Spike
+    Shape Cone
+    Color::srgb(0.95, 0.75, 0.2)
     Transform::from_xyz(0.0, 0.5, -1.5)
 }

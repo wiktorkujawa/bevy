@@ -1,13 +1,18 @@
-//! Loads an experimental `.bsn` file via [`BsnSource`] / [`BsnAssetLoader`],
-//! parses the minimal `#Name` + `Transform::from_xyz` subset, and spawns cubes.
+//! Loads an experimental `.bsn` file via [`BsnSource`] / [`BsnAssetLoader`].
+//!
+//! **Important:** Bevy 0.20 does *not* yet parse full on-disk `.bsn` into scenes
+//! the way `bsn!` works in Rust. This example uses our minimal parser: mesh shape
+//! and color come from the file, then Rust builds `Mesh3d` / materials from those fields.
 //!
 //! ```bash
-//! cargo run -p bevy --example bsn_asset
+//! cargo run --example bsn_asset
 //! ```
 
 use bevy::{
     prelude::*,
-    scene::{parse_minimal_bsn, spawn_minimal_bsn_with, BsnSource},
+    scene::{
+        parse_minimal_bsn, spawn_minimal_bsn_with, BsnSource, MinimalBsnEntity, MinimalBsnShape,
+    },
 };
 
 fn main() {
@@ -66,22 +71,39 @@ fn spawn_when_ready(
         return;
     };
 
-    let mesh = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
-    let material = materials.add(Color::srgb(0.3, 0.7, 0.4));
+    // Build one mesh/material handle per entity from fields parsed out of the .bsn file.
+    let mut prepared: Vec<(MinimalBsnEntity, Handle<Mesh>, Handle<StandardMaterial>)> =
+        Vec::with_capacity(entities.len());
+    for entity in entities {
+        let mesh = meshes.add(mesh_for_shape(entity.shape));
+        let [r, g, b] = entity.color.unwrap_or([0.55, 0.55, 0.55]);
+        let material = materials.add(Color::srgb(r, g, b));
+        prepared.push((entity, mesh, material));
+    }
 
-    let count = entities.len();
+    let count = prepared.len();
     commands.queue(move |world: &mut World| {
-        spawn_minimal_bsn_with(world, &entities, |world, entity| {
-            let mut e = world.spawn(Name::new(entity.name.clone()));
-            if let Some([x, y, z]) = entity.translation {
-                e.insert((
+        for (entity, mesh, material) in prepared {
+            spawn_minimal_bsn_with(world, &[entity], |world, entity| {
+                let mut e = world.spawn((
+                    Name::new(entity.name.clone()),
                     Mesh3d(mesh.clone()),
                     MeshMaterial3d(material.clone()),
-                    Transform::from_xyz(x, y, z),
                 ));
-            }
-        });
+                if let Some([x, y, z]) = entity.translation {
+                    e.insert(Transform::from_xyz(x, y, z));
+                }
+            });
+        }
     });
-    info!("spawned {count} entities from .bsn");
+    info!("spawned {count} entities from .bsn (shape + color from file)");
     spawned.0 = true;
+}
+
+fn mesh_for_shape(shape: MinimalBsnShape) -> Mesh {
+    match shape {
+        MinimalBsnShape::Cuboid => Cuboid::new(1.0, 1.0, 1.0).into(),
+        MinimalBsnShape::Sphere => Sphere::new(0.5).into(),
+        MinimalBsnShape::Cone => Cone::new(0.5, 1.0).into(),
+    }
 }
