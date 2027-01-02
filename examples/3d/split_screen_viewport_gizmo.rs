@@ -11,7 +11,7 @@ use bevy::{
         controls::FeathersButton, dark_theme::create_dark_theme, display::caption, theme::UiTheme,
         FeathersPlugins,
     },
-    gizmos::viewport_gizmo::ViewportGizmo,
+    gizmos::viewport_gizmo::{ViewportGizmo, ViewportGizmoPivot},
     light::CascadeShadowConfigBuilder,
     prelude::*,
     ui_widgets::Activate,
@@ -93,14 +93,19 @@ fn setup(
                     pos: UVec2::new((index % 2) as u32, (index / 2) as u32),
                 },
                 ViewportGizmo,
+                ViewportGizmoPivot::new(Vec3::ZERO),
             ))
             .id();
 
         // Set up UI
-        let buttons_entity = commands.spawn_scene(buttons_panel()).id();
+        let buttons_entity = commands
+            .spawn_scene(buttons_panel())
+            .insert(Pickable::IGNORE)
+            .id();
         commands
             .spawn((
                 UiTargetCamera(camera),
+                Pickable::IGNORE,
                 Node {
                     width: percent(100),
                     height: percent(100),

@@ -77,7 +77,7 @@ pub mod prelude {
         TransformGizmoPlugin, TransformGizmoSettings, TransformGizmoSpace, TransformGizmoState,
         TransformGizmoSystems,
     };
-    pub use crate::viewport_gizmo::ViewportGizmo;
+    pub use crate::viewport_gizmo::{ViewportGizmo, ViewportGizmoPivot};
 }
 
 use bevy_app::{App, FixedFirst, FixedLast, Last, Plugin, RunFixedMainLoop};

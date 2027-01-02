@@ -3,16 +3,13 @@
 //! The pane body hosts a transform + viewport-orientation gizmo scene via
 //! [`ViewportNode`]. The header select switches between 1–4 viewport layouts.
 //!
-//! Hold right mouse on a viewport to fly that camera (example-local, Jackdaw-style
-//! hold semantics — not [`bevy::camera_controller::free_camera::FreeCamera`],
-//! whose look arms only on `just_pressed`). Release to exit. Transform gizmo
-//! input follows the hovered viewport (no RMB activation click).
+//! Hold right mouse on a viewport to fly that camera. Look arms while the button
+//! is held, unlike [`bevy::camera_controller::free_camera::FreeCamera`], whose look
+//! arms only on `just_pressed`. Release to exit.
 //!
 //! Transform modes: header buttons or `W` / `E` / `R` (disabled during flythrough).
 //!
-//! Orientation widgets use a retained [`Gizmo`] in the same camera pass.
-//! Transform handles use example-local line gizmos + `ViewportNode` cursor remap
-//! (see `helpers/pane_line_transform_gizmo.rs`).
+//! Each pane camera shows a viewport orientation gizmo in the top-right corner.
 
 use bevy::{
     app::Propagate,
@@ -29,10 +26,9 @@ use bevy::{
     },
     gizmos::{
         transform_gizmo::{
-            TransformGizmoCamera, TransformGizmoFocus, TransformGizmoMode, TransformGizmoPlugin,
-            TransformGizmoSettings,
+            TransformGizmoFocus, TransformGizmoMode, TransformGizmoPlugin, TransformGizmoSettings,
         },
-        viewport_gizmo::ViewportGizmo,
+        viewport_gizmo::{ViewportGizmo, ViewportGizmoPivot},
     },
     input::mouse::AccumulatedMouseMotion,
     picking::{
@@ -51,10 +47,6 @@ const FLY_SENSITIVITY: f32 = 0.002;
 const FLY_WALK_SPEED: f32 = 5.0;
 const FLY_RUN_SPEED: f32 = 15.0;
 
-#[path = "../helpers/pane_line_transform_gizmo.rs"]
-mod pane_line_transform_gizmo;
-use pane_line_transform_gizmo::*;
-
 fn main() {
     let mut app = App::new();
     app.add_plugins((
@@ -64,7 +56,6 @@ fn main() {
         FeathersPlugins,
     ))
     .insert_resource(UiTheme(create_dark_theme()));
-    install_pane_line_transform_gizmo(&mut app);
     app.add_systems(Startup, setup)
         .add_systems(
             PreUpdate,
@@ -366,10 +357,8 @@ fn build_viewport_layout(
     let count = layout.camera_count();
     let mut cameras = Vec::with_capacity(count);
     for i in 0..count {
-        cameras.push(spawn_pane_camera(commands, images, i, i == 0));
+        cameras.push(spawn_pane_camera(commands, images, i));
     }
-    // Transform gizmo starts on the first view; hover sync + RMB flythrough
-    // move `TransformGizmoCamera` afterward.
 
     match layout {
         ViewportLayout::One => {
@@ -474,12 +463,7 @@ fn build_viewport_layout(
     }
 }
 
-fn spawn_pane_camera(
-    commands: &mut Commands,
-    images: &mut Assets<Image>,
-    index: usize,
-    gizmo_camera: bool,
-) -> Entity {
+fn spawn_pane_camera(commands: &mut Commands, images: &mut Assets<Image>, index: usize) -> Entity {
     let image = images.add(Image::new_target_texture(
         1,
         1,
@@ -487,22 +471,20 @@ fn spawn_pane_camera(
         None,
     ));
     let pose = CAMERA_POSES[index % CAMERA_POSES.len()];
-    let mut entity = commands.spawn((
-        Camera3d::default(),
-        Camera {
-            order: -1 - index as isize,
-            ..default()
-        },
-        RenderTarget::Image(image.into()),
-        Transform::from_translation(pose).looking_at(Vec3::ZERO, Vec3::Y),
-        pane_camera_render_layers(),
-        ViewportGizmo,
-        PaneViewCamera,
-    ));
-    if gizmo_camera {
-        entity.insert(TransformGizmoCamera);
-    }
-    entity.id()
+    commands
+        .spawn((
+            Camera3d::default(),
+            Camera {
+                order: -1 - index as isize,
+                ..default()
+            },
+            RenderTarget::Image(image.into()),
+            Transform::from_translation(pose).looking_at(Vec3::ZERO, Vec3::Y),
+            ViewportGizmo,
+            ViewportGizmoPivot::new(Vec3::ZERO),
+            PaneViewCamera,
+        ))
+        .id()
 }
 
 fn spawn_viewport_cell(commands: &mut Commands, parent: Entity, camera: Entity) {
@@ -532,14 +514,13 @@ fn spawn_viewport_cell(commands: &mut Commands, parent: Entity, camera: Entity) 
     ));
 }
 
-/// Begin flythrough on RMB over a pane (Jackdaw: hold/`Down`, not rising-edge).
+/// Begin flythrough on RMB over a pane. Look stays active while the button is held.
 fn viewport_flythrough_start(
     mut commands: Commands,
     mouse: Res<ButtonInput<MouseButton>>,
     hover_map: Res<HoverMap>,
     viewports: Query<&PaneViewport>,
     flying: Query<Entity, With<PaneFlythrough>>,
-    gizmo_cameras: Query<Entity, (With<TransformGizmoCamera>, With<PaneViewCamera>)>,
 ) {
     if !mouse.just_pressed(MouseButton::Right) {
         return;
@@ -557,17 +538,10 @@ fn viewport_flythrough_start(
     for existing in &flying {
         commands.entity(existing).remove::<PaneFlythrough>();
     }
-    for existing in &gizmo_cameras {
-        if existing != pane.camera {
-            commands.entity(existing).remove::<TransformGizmoCamera>();
-        }
-    }
-    commands
-        .entity(pane.camera)
-        .insert((PaneFlythrough, TransformGizmoCamera));
+    commands.entity(pane.camera).insert(PaneFlythrough);
 }
 
-/// Hold-RMB fly: look + WASD/QE, cursor locked (same model as Jackdaw camera).
+/// Hold-RMB fly: look + WASD/QE, cursor locked.
 fn viewport_flythrough(
     mut commands: Commands,
     time: Res<Time>,
@@ -575,9 +549,12 @@ fn viewport_flythrough(
     keys: Res<ButtonInput<KeyCode>>,
     motion: Res<AccumulatedMouseMotion>,
     mut windows: Query<&mut CursorOptions>,
-    mut cameras: Query<(Entity, &mut Transform), (With<PaneFlythrough>, With<PaneViewCamera>)>,
+    mut cameras: Query<
+        (Entity, &mut Transform, &mut ViewportGizmoPivot),
+        (With<PaneFlythrough>, With<PaneViewCamera>),
+    >,
 ) {
-    let Ok((entity, mut transform)) = cameras.single_mut() else {
+    let Ok((entity, mut transform, mut pivot)) = cameras.single_mut() else {
         return;
     };
 
@@ -635,12 +612,17 @@ fn viewport_flythrough(
             + axis.y * delta * Vec3::Y
             + axis.z * delta * forward;
     }
+
+    let distance = (pivot.point - transform.translation).length().max(1.0);
+    pivot.point = transform.translation + *transform.forward() * distance;
 }
 
 fn on_click_select(
     click: On<PointerClick>,
     mut commands: Commands,
     existing: Query<Entity, With<TransformGizmoFocus>>,
+    selected: Query<&GlobalTransform>,
+    mut pivots: Query<&mut ViewportGizmoPivot, With<PaneViewCamera>>,
 ) {
     if click.button != PointerButton::Primary {
         return;
@@ -649,6 +631,11 @@ fn on_click_select(
         commands.entity(e).remove::<TransformGizmoFocus>();
     }
     commands.entity(click.entity).insert(TransformGizmoFocus);
+    if let Ok(transform) = selected.get(click.entity) {
+        for mut pivot in &mut pivots {
+            pivot.point = transform.translation();
+        }
+    }
 }
 
 /// `W` / `E` / `R` switch gizmo mode (skipped while flythrough owns those keys).
