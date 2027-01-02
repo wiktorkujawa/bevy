@@ -140,11 +140,12 @@ impl Plugin for ViewportGizmoRenderPlugin {
             .add_systems(
                 Update,
                 (
-                    spawn_viewport_gizmos_for_new_cameras
-                        .run_if(any_with_component::<ViewportGizmo>),
                     cleanup_orphaned_viewport_gizmos
                         .run_if(any_with_component::<ViewportGizmoSpawned>),
-                ),
+                    spawn_viewport_gizmos_for_new_cameras
+                        .run_if(any_with_component::<ViewportGizmo>),
+                )
+                    .chain(),
             )
             .add_systems(
                 PostUpdate,
@@ -173,6 +174,7 @@ impl Plugin for ViewportGizmoRenderPlugin {
             app.add_systems(
                 Update,
                 align_viewport_gizmo_camera_on_axis_click
+                    .after(spawn_viewport_gizmos_for_new_cameras)
                     .run_if(any_with_component::<ViewportGizmo>)
                     .run_if(
                         bevy_ecs::schedule::common_conditions::resource_exists::<
